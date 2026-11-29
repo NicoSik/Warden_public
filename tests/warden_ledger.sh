@@ -676,6 +676,14 @@ clearlog
 WARDEN_NOW=2026-12-21T09:15:00 TWL weekly >/dev/null
 [ "$(oslines)" = 0 ] && ! grep -q 'Check the phrase list' "$WARDEN_STUB_LOG" && pass "W6 the second run stays quiet" || fail "W6b: $(cat "$WARDEN_STUB_LOG")"
 
+# W6c. A failed notification does not use up the found-nothing line.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z
+WARDEN_STUB_OSASCRIPT_EXIT=1 WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null
+lastrun_has x 'assert d["trial_empty_sent"] is False' && pass "W6c a failed notification leaves trial_empty_sent false" || fail "W6c a: $(cat "$ROOT/weekly/last-run")"
+clearlog
+WARDEN_NOW=2026-12-21T09:15:00 TWL weekly >/dev/null
+if [ "$(oslines)" = 1 ] && grep -q 'Check the phrase list' "$WARDEN_STUB_LOG" && lastrun_has x 'assert d["trial_empty_sent"] is True'; then pass "W6c the next run sends the line"; else fail "W6c b: $(cat "$WARDEN_STUB_LOG")"; fi
+
 # W7. last-run holds the trial keys; the report file has the Corrections: section.
 fresh_root; clearlog; cstart 2026-11-30T08:00:00Z; ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa
 WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null

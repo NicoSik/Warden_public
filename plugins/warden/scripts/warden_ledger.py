@@ -478,11 +478,12 @@ def weekly_cmd(args):
         text += "\npins: %s (%s), changed since the last weekly run (%s \u2192 %s)" % (
             _pins_text(pins), pins["model_source"], old_text, _pins_text(pins))
     corr_lines, corr_keys = [], {}
+    prev_empty_sent = bool((previous or {}).get("trial_empty_sent", False))
     try:
         corr = _corrections()
         if os.path.exists(corr.candidates_path()):  # apply_drops takes the lock, which would create inbox files
             corr.apply_drops(when)
-        corr_lines, corr_keys = corr.weekly_lines(when, bool((previous or {}).get("trial_empty_sent", False)))
+        corr_lines, corr_keys = corr.weekly_lines(when, prev_empty_sent)
     except Exception as e:
         errors.append("corrections: %s" % e)
     folder = weekly_dir()
@@ -515,6 +516,8 @@ def weekly_cmd(args):
     last = {"ts": when.isoformat(timespec="seconds"), "report": report, "recurring": recurring,
             "unacknowledged": unack, "notified": notified, "cli_version": pins["cli_version"],
             "model": pins["model"], "model_source": pins["model_source"], "model_lines": pins["model_lines"]}
+    if corr_keys.get("trial_empty_sent") and not prev_empty_sent and not notified:
+        corr_keys["trial_empty_sent"] = False  # the found-nothing line was not delivered; send it again next run
     last.update(corr_keys)
     if pins["cli_error"]:
         last["cli_error"] = pins["cli_error"]
