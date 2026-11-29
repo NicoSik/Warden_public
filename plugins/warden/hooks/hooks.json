@@ -75,6 +75,18 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/warden-lesson\" correction",
+            "shell": "bash",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

@@ -1,0 +1,13 @@
+# Correction phrases. One <id><TAB><pattern> per line. The hook adds \b on both sides and ignores case.
+du-skulle	du skulle
+har-du-gjort	har du (?:laget|gjort|husket|kjørt|sjekket)
+hvorfor-gjorde-du	hvorfor gjorde du
+det-er-feil	det er (?:feil|galt)
+ikke-det-jeg-ba	ikke det jeg ba om
+du-glemte	du (?:glemte|har glemt)
+you-were-meant	you were (?:meant|supposed) to
+thats-wrong	that['’]?s (?:wrong|not right)
+not-what-i-asked	that['’]?s not what i asked
+why-did-you	why did you
+did-you	did you (?:make|run|check|remember|forget)
+i-told-you	i (?:told|asked) you to

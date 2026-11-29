@@ -500,7 +500,7 @@ PLUGIN_DIR="$(dirname "$(dirname "$SCRIPT")")"
 PCMD="$(python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-cmds = [h["command"] for ev in d["hooks"].values() for g in ev for h in g["hooks"] if "warden-lesson" in h["command"]]
+cmds = [h["command"] for ev in d["hooks"].values() for g in ev for h in g["hooks"] if "warden-lesson" in h["command"] and h["command"].endswith(" hook")]
 assert len(cmds) == 2 and len(set(cmds)) == 1, cmds
 print(cmds[0])' "$HOOKS_JSON")"
 prod_hook() { CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" bash -c "$PCMD"; }
