@@ -232,13 +232,7 @@ def apply_drops(now):
             out.append(ln)
         if not emptied:
             return 0
-        tmp = path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, "".join(out).encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
+        WL._ledger()._write_atomic(path, "".join(out))
         return emptied
 
 
@@ -365,9 +359,9 @@ def review_cmd(args):
     try:
         for c in todo:
             day = _local_date(c.get("ts", ""))
-            print("%s  %s  %s  %s" % (day.isoformat() if day else "-", c.get("repo") or "-",
-                                      ",".join(c.get("phrases") or []),
-                                      c.get("excerpt") or "(excerpt dropped after 90 days)"))
+            print("%s  %s  %s  %s  %s" % (short_id(c), day.isoformat() if day else "-", c.get("repo") or "-",
+                                          ",".join(c.get("phrases") or []),
+                                          c.get("excerpt") or "(excerpt dropped after 90 days)"))
             while True:
                 answer = input("[r]eal [n]oise [s]kip [q]uit: ").strip().lower()
                 if answer in ("r", "n", "s", "q"):

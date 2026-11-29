@@ -4,6 +4,7 @@
 harness_setup
 export TZ=UTC
 SDIR="$REPO_DIR/plugins/warden/scripts"
+PRELUDE="$TESTS_DIR/lib/corrections_prelude.py"
 
 # cm NAME CODE: run CODE with `wl` (the lesson script) and `cm` (warden_corrections) loaded, on a fresh inbox.
 # The prelude gives mk(), put(), raw() and ledger helpers. A passing CODE exits 0.
@@ -11,36 +12,7 @@ cm() {
   local name="$1" code="$2"
   ROOT="$(mktemp -d "$HARNESS_TMP/root.XXXXXX")/inbox"; export WARDEN_LESSON_ROOT="$ROOT"; unset WARDEN_LESSON_OFF
   local out
-  if out=$(python3 -I -c '
-import sys, os, json, datetime, importlib.machinery, importlib.util
-sys.dont_write_bytecode = True
-sdir = sys.argv[1]
-loader = importlib.machinery.SourceFileLoader("wl", sdir + "/warden-lesson")
-spec = importlib.util.spec_from_loader("wl", loader)
-wl = importlib.util.module_from_spec(spec); sys.modules["wl"] = wl; loader.exec_module(wl)
-sp = importlib.util.spec_from_file_location("warden_corrections", sdir + "/warden_corrections.py")
-cm = importlib.util.module_from_spec(sp); sys.modules["warden_corrections"] = cm; sp.loader.exec_module(cm)
-cm.WL = wl
-D = datetime.datetime
-def utc(s): return D.fromisoformat(s.replace("Z", "+00:00"))
-START = "2026-11-01T08:00:00Z"
-def mk(ts, sid="sess-aaaa-1111", ph="aaaaaaaaaaaa", phrases=("thats-wrong",), excerpt="no that is wrong"):
-    return {"t": "correction", "src": "correction", "ts": ts, "session_id": sid, "prompt_id": "", "ph": ph,
-            "phrases": list(phrases), "excerpt": excerpt, "repo": "", "branch": "", "commit": ""}
-def raw(name, lines):
-    os.makedirs(wl.inbox(), exist_ok=True)
-    with open(os.path.join(wl.inbox(), name), "a") as f:
-        for l in lines: f.write((l if isinstance(l, str) else json.dumps(l)) + "\n")
-def seed(*cands, start=START):
-    raw("corrections.jsonl", ([{"t": "trial-start", "ts": start}] if start else []) + list(cands))
-def verdict(c, status):
-    raw("ledger.jsonl", [{"kind": "correction", "session_id": c["session_id"], "ph": c["ph"], "status": status, "ts": "2026-11-05T00:00:00Z"}])
-def lines(name="corrections.jsonl"):
-    p = os.path.join(wl.inbox(), name)
-    return open(p).read().splitlines() if os.path.exists(p) else []
-def objs(name="corrections.jsonl"): return [json.loads(l) for l in lines(name)]
-exec(sys.argv[2])
-' "$SDIR" "$code" 2>&1); then pass "$name"; else fail "$name: $out"; fi
+  if out=$(python3 -I "$PRELUDE" "$SDIR" "$code" 2>&1); then pass "$name"; else fail "$name: $out"; fi
 }
 
 # S1 (T36, T40)
@@ -67,20 +39,11 @@ fresh_git() {
 }
 fresh_git
 ROOT="$GITROOT/inbox"; export WARDEN_LESSON_ROOT="$ROOT"
-if out=$(python3 -I -c '
-import sys, os, importlib.machinery, importlib.util
-sys.dont_write_bytecode = True
-sdir = sys.argv[1]
-loader = importlib.machinery.SourceFileLoader("wl", sdir + "/warden-lesson")
-spec = importlib.util.spec_from_loader("wl", loader)
-wl = importlib.util.module_from_spec(spec); sys.modules["wl"] = wl; loader.exec_module(wl)
-sp = importlib.util.spec_from_file_location("warden_corrections", sdir + "/warden_corrections.py")
-cm = importlib.util.module_from_spec(sp); sys.modules["warden_corrections"] = cm; sp.loader.exec_module(cm)
-cm.WL = wl
-c = {"t": "correction", "session_id": "s", "ph": "a" * 12, "ts": "2026-11-01T09:00:00Z", "phrases": ["x"], "excerpt": "e"}
+if out=$(python3 -I "$PRELUDE" "$SDIR" '
+c = mk("2026-11-01T09:00:00Z")
 assert cm.hook_write(c, c["ts"]) is False
 assert not os.path.exists(wl.inbox()), os.listdir(wl.inbox())
-' "$SDIR" 2>&1); then pass "S3 hook_write refuses inside a git work tree"; else fail "S3: $out"; fi
+' 2>&1); then pass "S3 hook_write refuses inside a git work tree"; else fail "S3: $out"; fi
 
 # S4 (T19)
 cm "S4 lock held elsewhere: hook_write returns False in under 1.5 s" '
@@ -105,22 +68,20 @@ cm "S5 a candidate appended during apply_drops survives the rewrite" '
 import subprocess, time
 a = mk("2026-11-02T09:00:00Z"); b = mk("2026-11-03T09:00:00Z", sid="sess-bbbb-2222")
 seed(a); verdict(a, "noise")
-child = ("import sys,importlib.machinery,importlib.util\nsys.dont_write_bytecode=True\nd=sys.argv[1]\n"
-  "l=importlib.machinery.SourceFileLoader(\"wl\",d+\"/warden-lesson\");s=importlib.util.spec_from_loader(\"wl\",l)\n"
-  "w=importlib.util.module_from_spec(s);sys.modules[\"wl\"]=w;l.exec_module(w)\n"
-  "p=importlib.util.spec_from_file_location(\"wc\",d+\"/warden_corrections.py\");c=importlib.util.module_from_spec(p);p.loader.exec_module(c);c.WL=w\n"
-  "import json;print(c.hook_write(json.loads(sys.argv[2]),\"2026-11-03T09:00:00Z\",timeout=5.0))")
+child = "print(cm.hook_write(json.loads(sys.argv[3]), \"2026-11-03T09:00:00Z\", timeout=5.0))"
 procs = []
-orig = cm.read_verdicts
-def slow():
-    procs.append(subprocess.Popen([sys.executable, "-I", "-c", child, sdir_, json.dumps(b)], stdout=subprocess.PIPE, text=True,
-                                   env=dict(os.environ)))
-    time.sleep(0.6)
-    return orig()
-sdir_ = sys.argv[1]
-cm.read_verdicts = slow
-n = cm.apply_drops(utc("2026-11-05T00:00:00Z"))
-cm.read_verdicts = orig
+orig = os.replace
+def replace_late(src, dst):
+    # The raw lines were read and the tmp file is written. Start a hook now; with the lock held it must wait.
+    procs.append(subprocess.Popen([sys.executable, "-I", sys.argv[0], sdir, child, json.dumps(b)],
+                                  stdout=subprocess.PIPE, text=True, env=dict(os.environ)))
+    time.sleep(0.8)
+    return orig(src, dst)
+os.replace = replace_late
+try:
+    n = cm.apply_drops(utc("2026-11-05T00:00:00Z"))
+finally:
+    os.replace = orig
 out = procs[0].communicate(timeout=10)[0].strip()
 assert n == 1 and out == "True", (n, out)
 cs = [o for o in objs() if o["t"] == "correction"]

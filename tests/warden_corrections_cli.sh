@@ -5,43 +5,7 @@ harness_setup
 export TZ=UTC
 SDIR="$REPO_DIR/plugins/warden/scripts"
 
-# The runner loads the lesson script and warden_corrections (with mod.WL set), then runs CODE.
-RUNNER="$HARNESS_TMP/runner.py"
-cat > "$RUNNER" <<'PY'
-import sys, os, json, io, argparse, importlib.machinery, importlib.util
-sys.dont_write_bytecode = True
-sdir = sys.argv[1]
-loader = importlib.machinery.SourceFileLoader("wl", sdir + "/warden-lesson")
-spec = importlib.util.spec_from_loader("wl", loader)
-wl = importlib.util.module_from_spec(spec); sys.modules["wl"] = wl; loader.exec_module(wl)
-sp = importlib.util.spec_from_file_location("warden_corrections", sdir + "/warden_corrections.py")
-cm = importlib.util.module_from_spec(sp); sys.modules["warden_corrections"] = cm; sp.loader.exec_module(cm)
-cm.WL = wl
-START = "2026-11-01T08:00:00Z"
-def mk(ts, sid="sess-aaaa-1111", ph="aaaaaaaaaaaa", phrases=("thats-wrong",), excerpt="no that is wrong", repo=""):
-    return {"t": "correction", "src": "correction", "ts": ts, "session_id": sid, "prompt_id": "", "ph": ph,
-            "phrases": list(phrases), "excerpt": excerpt, "repo": repo, "branch": "", "commit": ""}
-def raw(name, lines):
-    os.makedirs(wl.inbox(), exist_ok=True)
-    with open(os.path.join(wl.inbox(), name), "a") as f:
-        for l in lines: f.write((l if isinstance(l, str) else json.dumps(l)) + "\n")
-def seed(*cands): raw("corrections.jsonl", [{"t": "trial-start", "ts": START}] + list(cands))
-def objs(name):
-    p = os.path.join(wl.inbox(), name)
-    return [json.loads(l) for l in open(p).read().splitlines()] if os.path.exists(p) else []
-def verdicts(): return [o for o in objs("ledger.jsonl") if o.get("kind") == "correction"]
-def run(fn, correction=None, status=None, slug=None):
-    """Call fn(args), capture stdout and stderr, return (rc, out, err)."""
-    a = argparse.Namespace(correction=correction, slug=slug, status=status)
-    so, se, o, e = sys.stdout, sys.stderr, io.StringIO(), io.StringIO()
-    sys.stdout, sys.stderr = o, e
-    try: rc = fn(a)
-    finally: sys.stdout, sys.stderr = so, se
-    return rc, o.getvalue(), e.getvalue()
-def mark(cid, status, extra=None):
-    return run(cm.mark_cmd, correction=cid, slug=status, status=extra)
-exec(sys.argv[2])
-PY
+RUNNER="$TESTS_DIR/lib/corrections_prelude.py"
 
 fresh() { ROOT="$(mktemp -d "$HARNESS_TMP/root.XXXXXX")/inbox"; export WARDEN_LESSON_ROOT="$ROOT"; unset WARDEN_LESSON_OFF; }
 py() { python3 -I "$RUNNER" "$SDIR" "$1" 2>&1; }
@@ -131,6 +95,7 @@ assert 0 < i1 < i2 < i3, out
 assert "2026-11-01" in out and "repo-a" in out and "thats-wrong,stop-that" in out, out
 second = [l for l in out.splitlines() if "second one" in l][0]
 assert " - " in second or "\t-" in second, second
+assert "sess-aaa:aaaaaaaaaaaa" in out and "sess-bbb:bbbbbbbbbbbb" in out and "sess-ccc:cccccccccccc" in out, out
 assert "0 marked, 3 skipped, 3 unmarked left" in out, out
 '
 
