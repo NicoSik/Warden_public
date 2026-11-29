@@ -81,4 +81,14 @@ else
   fail "the wired-hook table has $row_count rows for $name_count wired hooks"
 fi
 
+# T64 (REQ-10). The README describes the correction capture and its two known limits.
+for item in 'UserPromptSubmit' 'corrections.jsonl' 'warden-lesson review' 'mark --correction' \
+            '90 days' 'WARDEN_LESSON_OFF' 'correction-phrases.txt' 'misspelled' 'pasted_content'; do
+  if grep -qF -- "$item" "$REPO_DIR/README.md"; then
+    pass "T64 the README names $item"
+  else
+    fail "T64 the README does not name $item"
+  fi
+done
+
 harness_exit

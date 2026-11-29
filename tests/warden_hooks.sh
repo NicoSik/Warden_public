@@ -178,7 +178,10 @@ OLD_START='{"matcher":"startup|clear|compact","hooks":[{"type":"command","comman
 OLD_SUB='{"hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}/hooks/code-map\" SubagentStart","shell":"bash","async":false}]}'
 [ "$(jq -c '.hooks.SessionStart' "$H" 2>/dev/null)" = "[$OLD_START]" ] && pass "SessionStart entry unchanged" || fail "SessionStart entry changed"
 [ "$(jq -c '.hooks.SubagentStart' "$H" 2>/dev/null)" = "[$OLD_SUB]" ] && pass "SubagentStart entry unchanged" || fail "SubagentStart entry changed"
-[ "$(jq -c '.hooks | keys' "$H" 2>/dev/null)" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","SubagentStart"]' ] && pass "hooks.json registers exactly five events" || fail "hooks.json event set is wrong"
+[ "$(jq -c '.hooks | keys' "$H" 2>/dev/null)" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","SubagentStart","UserPromptSubmit"]' ] && pass "hooks.json registers exactly six events" || fail "hooks.json event set is wrong"
+# T17: the correction entry is async, has no matcher and runs the correction mode.
+t17=$(jq -c '.hooks.UserPromptSubmit[0] | [has("matcher"), .hooks[0].async, (.hooks[0].command | endswith("scripts/warden-lesson\" correction"))]' "$H" 2>/dev/null)
+[ "$t17" = '[false,true,true]' ] && pass "T17: UserPromptSubmit entry is async, no matcher, runs correction" || fail "T17: correction entry wrong ($t17)"
 
 # Trigger sentence: PR #2's text, restricted to the four skills.
 SC="$W/hooks/setup-check.md"

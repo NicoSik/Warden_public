@@ -341,6 +341,12 @@ def _module(name):
     return mod
 
 
+def _corrections():
+    mod = _module("warden_corrections")
+    mod.WL = WL
+    return mod
+
+
 def _suite_conf():
     given = os.environ.get("WARDEN_SUITE_CONF")
     if given:
@@ -471,6 +477,15 @@ def weekly_cmd(args):
     else:
         text += "\npins: %s (%s), changed since the last weekly run (%s \u2192 %s)" % (
             _pins_text(pins), pins["model_source"], old_text, _pins_text(pins))
+    corr_lines, corr_keys = [], {}
+    prev_empty_sent = bool((previous or {}).get("trial_empty_sent", False))
+    try:
+        corr = _corrections()
+        if os.path.exists(corr.candidates_path()):  # apply_drops takes the lock, which would create inbox files
+            corr.apply_drops(when)
+        corr_lines, corr_keys = corr.weekly_lines(when, prev_empty_sent)
+    except Exception as e:
+        errors.append("corrections: %s" % e)
     folder = weekly_dir()
     report = os.path.join(folder, "report-%s.txt" % when.date())
     try:
@@ -480,14 +495,14 @@ def weekly_cmd(args):
         errors.append("report write failed: %s" % (e.strerror or e))
     recurring, unack = len(view["recurring"]), view["unacknowledged"]
     notified = False
-    if recurring + unack > 0 or version_lines:
+    if recurring + unack > 0 or version_lines or corr_lines:
         home = home_dir
         shown = "~" + report[len(home):] if report.startswith(home.rstrip("/") + "/") else report
         parts = []
         if recurring + unack > 0:
             parts.append("%s recurring, %s without an entry." % (
                 _plural(recurring, "fixed entry", "fixed entries"), _plural(unack, "flagged signature", "flagged signatures")))
-        message = "\n".join(parts + version_lines + [shown])
+        message = "\n".join(parts + version_lines + corr_lines + [shown])
         code = notify(message)
         notified = code == 0
         if not notified:
@@ -501,6 +516,9 @@ def weekly_cmd(args):
     last = {"ts": when.isoformat(timespec="seconds"), "report": report, "recurring": recurring,
             "unacknowledged": unack, "notified": notified, "cli_version": pins["cli_version"],
             "model": pins["model"], "model_source": pins["model_source"], "model_lines": pins["model_lines"]}
+    if corr_keys.get("trial_empty_sent") and not prev_empty_sent and not notified:
+        corr_keys["trial_empty_sent"] = False  # the found-nothing line was not delivered; send it again next run
+    last.update(corr_keys)
     if pins["cli_error"]:
         last["cli_error"] = pins["cli_error"]
     if errors:
@@ -741,4 +759,8 @@ def status_lines():
     warning = _claude_warning()
     if warning:
         lines.append(warning)
+    try:
+        lines.extend(_corrections().status_lines(now()))
+    except Exception as e:  # status must not fail on the corrections store
+        lines.append("corrections: %s" % e)
     return lines

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """warden-lesson: a lesson inbox outside every repository.
 
-Modes: hook, nudge, add, list, report, status, mark, weekly, schedule. This file holds the store, the secret scrub, retention and the hook.
+Modes: hook, correction, nudge, add, review, list, report, status, mark, weekly, schedule. This file holds the store, the secret scrub, retention and the hook.
 """
 import datetime
 import fcntl
@@ -19,8 +19,8 @@ sys.dont_write_bytecode = True
 MAX_LINE = 512
 RETENTION_DAYS = 30
 # Keys whose values are identifiers (Claude Code pointers, git branch and commit). Only the long-run rule skips them; named secret shapes still apply.
-RUN_RULE_EXEMPT_KEYS = frozenset({"session_id", "transcript_path", "tool_use_id", "h", "ts", "branch", "commit"})
-CAPS = {"cmd": 40, "sig": 120, "text": 200}
+RUN_RULE_EXEMPT_KEYS = frozenset({"session_id", "transcript_path", "tool_use_id", "h", "ts", "branch", "commit", "ph", "prompt_id"})
+CAPS = {"cmd": 40, "sig": 120, "text": 200, "excerpt": 120}
 
 # Every shape of hooks/guard-secrets.sh, then the extra shapes of REQ-7.1.
 SECRET_PATTERNS = [
@@ -34,6 +34,7 @@ SECRET_PATTERNS = [
     re.compile(r"Authorization:\s*\S+(?:\s+\S+)?"),
     re.compile(r"Bearer\s+\S+"),
     re.compile(r"(?:password|token|secret|api_key)=\S+", re.I),
+    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"),
 ]
 LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
 
@@ -518,6 +519,95 @@ def _hook(args):
     return 0
 
 
+CORRECTION_WINDOW = 500
+CORRECTION_SCAN = 20000
+CORRECTION_EXCERPT = 120
+_PASTE_OPEN = re.compile(r'\s*<pasted_content id="[^"]*">')
+_PASTE_CLOSE = re.compile(r'\s*</pasted_content id="[^"]*">')
+
+
+def _mask(text):
+    """Blank pasted blocks, fenced blocks and quoted lines. Offsets and newlines stay."""
+    out, mode = [], None
+    for line in text.split("\n"):
+        hide = False
+        if mode == "paste":
+            hide = True
+            if _PASTE_CLOSE.match(line):
+                mode = None
+        elif mode == "fence":
+            hide = True
+            if line.lstrip().startswith("```"):
+                mode = None
+        elif _PASTE_OPEN.match(line):
+            hide, mode = True, "paste"
+        elif line.lstrip().startswith("```"):
+            hide, mode = True, "fence"
+        elif line.lstrip().startswith(">"):
+            hide = True
+        out.append(" " * len(line) if hide else line)
+    return "\n".join(out)
+
+
+def _load_phrases():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), os.pardir, "lessons", "correction-phrases.txt")
+    phrases = []
+    with open(path, encoding="utf-8") as f:
+        for ln in f.read().splitlines():
+            if not ln.strip() or ln.startswith("#") or "\t" not in ln:
+                continue
+            pid, pat = ln.split("\t", 1)
+            try:
+                phrases.append((pid.strip(), re.compile(r"\b(?:%s)\b" % pat.strip(), re.IGNORECASE)))
+            except re.error:
+                continue
+    return phrases
+
+
+def _correction(args):
+    """UserPromptSubmit hook. Prints nothing and exits 0 on every path."""
+    try:
+        if os.environ.get("WARDEN_LESSON_OFF") == "1":
+            return 0
+        p = json.loads(sys.stdin.read())
+        if not isinstance(p, dict):
+            return 0
+        cm = _corrections()
+        prompt = p.get("prompt")
+        if not isinstance(prompt, str):
+            cm.hook_write(None, _now())
+            return 0
+        sid = p.get("session_id") if isinstance(p.get("session_id"), str) else ""
+        pid = p.get("prompt_id") if isinstance(p.get("prompt_id"), str) else ""
+        # Scrub first: blank every secret in the first 20000 characters with same-length NULs, so a token that
+        # crosses the window edge never leaks its head. Then mask pasted blocks and take the window.
+        hidden = prompt[:CORRECTION_SCAN]
+        for pat in SECRET_PATTERNS + [LONG_RUN]:
+            hidden = pat.sub(lambda m: "\x00" * len(m.group()), hidden)
+        masked = _mask(hidden)[:CORRECTION_WINDOW]
+        hits = []
+        for name, pat in _load_phrases():
+            m = pat.search(masked)
+            if m:
+                hits.append((name, m.start()))
+        if not hits:
+            cm.hook_write(None, _now())
+            return 0
+        first = min(h[1] for h in hits)
+        start = max(0, min(first - CORRECTION_EXCERPT // 2, len(masked) - CORRECTION_EXCERPT))
+        excerpt = re.sub(r"\x00+", "<secret>", " ".join(masked[start:start + CORRECTION_EXCERPT].split()))[:CAPS["excerpt"]]
+        top, branch, commit = _git_info(p.get("cwd") or "")
+        cm.hook_write({
+            "t": "correction", "src": "correction", "ts": _now(), "session_id": sid, "prompt_id": pid,
+            "ph": hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:12],
+            "phrases": [h[0] for h in hits], "excerpt": excerpt,
+            "repo": os.path.basename(top) if top else "", "branch": branch, "commit": commit,
+        }, _now())
+    except BaseException:
+        pass
+    return 0
+
+
 NUDGE_DAYS = 7
 NUDGE_BUDGET = 4.0
 NUDGE_STATUS_TIMEOUT = 3.0
@@ -866,19 +956,25 @@ def _nudge_run():
         return out
 
 
-def _add(args):
-    text = " ".join(args.text).strip()
-    if not text:
-        print('usage: warden-lesson add "<text>" [--by agent]', file=sys.stderr)
-        return 2
+def add_lesson(text, by="user", correction=None):
     top, branch, commit = _git_info(os.getcwd())
-    obj = {"t": "lesson", "ts": _now(), "src": "agent" if args.by == "agent" else "user",
+    obj = {"t": "lesson", "ts": _now(), "src": "agent" if by == "agent" else "user",
            "text": text, "repo": os.path.basename(top) if top else "",
            "branch": branch, "commit": commit}
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if sid:
         obj["session_id"] = sid
-    if not write_line(os.path.join(inbox(), "manual.jsonl"), obj):
+    if correction:
+        obj["correction"] = correction
+    return write_line(os.path.join(inbox(), "manual.jsonl"), obj)
+
+
+def _add(args):
+    text = " ".join(args.text).strip()
+    if not text:
+        print('usage: warden-lesson add "<text>" [--by agent]', file=sys.stderr)
+        return 2
+    if not add_lesson(text, args.by):
         print("warden-lesson: capture is disabled; run warden-lesson status", file=sys.stderr)
         return 1
     return 0
@@ -956,7 +1052,7 @@ def _all_records():
             recs.append({"t": "lesson", "ts": d.get("ts") or "", "src": d.get("src") or "user",
                          "repo": d.get("repo") or "", "branch": d.get("branch") or "",
                          "commit": d.get("commit") or "", "text": d.get("text") or "", "count": 1,
-                         "session_id": d.get("session_id") or ""})
+                         "session_id": d.get("session_id") or "", "correction": d.get("correction") or ""})
     recs.sort(key=lambda r: r["ts"], reverse=True)
     return recs
 
@@ -1061,11 +1157,16 @@ def format_report(rows, lessons, nudges, hidden):
     if lessons:
         out.append("\nLessons:")
         for d in lessons:
-            out.append("  ".join([d["ts"][:10], d["src"], d["repo"] or "-", d["text"]]))
+            line = "  ".join([d["ts"][:10], d["src"], d["repo"] or "-", d["text"]])
+            out.append(line + ("  from " + d["correction"] if d.get("correction") else ""))
     if nudges:
         out.append("\nNudges:")
         out.extend(nudge_line(n) for n in nudges)
-    if rows or lessons or nudges:
+    corr = _corrections().report_lines()
+    if corr:
+        out.append("")
+        out.extend(corr)
+    if rows or lessons or nudges or corr:
         out.append("")
     shown = ["%d %s" % (hidden[k], k) for k in HIDE_REASONS if hidden.get(k)]
     out.append("hidden: " + (", ".join(shown) if shown else "0"))
@@ -1130,6 +1231,27 @@ def _ledger():
     return mod
 
 
+def _corrections():
+    """Load warden_corrections.py by path on first use. It never loads warden_ledger.py."""
+    mod = sys.modules.get("warden_corrections")
+    if mod is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "warden_corrections.py")
+        spec = importlib.util.spec_from_file_location("warden_corrections", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["warden_corrections"] = mod
+        spec.loader.exec_module(mod)
+    mod.WL = sys.modules[__name__]
+    return mod
+
+
+def _mark(args):
+    if args.correction == "":
+        print("mark: no correction candidate matches ", file=sys.stderr)
+        return 2
+    return (_corrections() if args.correction is not None else _ledger()).mark_cmd(args)
+
+
 def _suite(args):
     """Run <checkout>/tests/behavior/run-behavior --suite with the given flags."""
     import subprocess
@@ -1175,7 +1297,9 @@ def main(argv=None):
     pm.add_argument("--note")
     pm.add_argument("--history", action="store_true")
     pm.add_argument("--list", action="store_true")
-    pm.set_defaults(func=lambda a: _ledger().mark_cmd(a))
+    pm.add_argument("--correction")
+    pm.set_defaults(func=_mark)
+    sub.add_parser("review").set_defaults(func=lambda a: _corrections().review_cmd(a))
     sub.add_parser("weekly").set_defaults(func=lambda a: _ledger().weekly_cmd(a))
     ps = sub.add_parser("schedule")
     ps.add_argument("action", choices=("install", "uninstall", "confirm"))
@@ -1186,6 +1310,7 @@ def main(argv=None):
     pu.add_argument("--ab-model", dest="ab_model")
     pu.set_defaults(func=_suite)
     sub.add_parser("hook").set_defaults(func=_hook)
+    sub.add_parser("correction").set_defaults(func=_correction)
     sub.add_parser("nudge").set_defaults(func=_nudge)
     args, _ = parser.parse_known_args(argv)
     return args.func(args)

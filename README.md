@@ -138,6 +138,23 @@ Test the three scripts with `bash bin/tests/warden-statusline.test.sh`,
   different CLI version or model pins. A case whose result changed between `PASS` and `FAIL`, in either direction, shows `FLIPPED`.
 - `warden-lesson status` shows the suite coverage lines for the current CLI version and model.
 
+#### Correction capture
+
+A hook on `UserPromptSubmit` records a candidate lesson when your message looks like a correction. The hook runs async and injects nothing into the session. It prints nothing and always exits 0.
+
+- The hook scans the first 500 characters of the message. It matches the phrases in `plugins/warden/lessons/correction-phrases.txt` without regard to case. It ignores pasted text, fenced code blocks and lines that start with `>`.
+- Each candidate goes to `~/.claude/lessons/corrections.jsonl`. It holds the date, the phrase IDs, a scrubbed excerpt of at most 120 characters and a pointer to the message. It never holds the full prompt.
+- `warden-lesson review` walks through the unmarked candidates, oldest first. Press `r` for real, `n` for noise, `s` to skip or `q` to quit. After `r`, the prompt `lesson (enter to skip):` lets you write a manual lesson. An empty answer writes no lesson. The command writes each verdict before it shows the next candidate.
+- `warden-lesson mark --correction <id> real|noise` sets one verdict without the review walk. The ID is the short ID that `review` shows, or a unique prefix of it. The newest verdict wins.
+- A noise verdict removes the excerpt. The 90-day drop removes the excerpt of each unmarked candidate that is older than 90 days. It waits until every trial candidate has a verdict.
+- The two-week trial starts with the first hook run. `warden-lesson status` prints one `corrections:` line with the trial day and the counts. After day 14, the Monday notification carries a trial line until every trial candidate has a verdict. The report has a `Corrections:` section with one row for each phrase.
+- Set `WARDEN_LESSON_OFF=1` to switch the hook off.
+
+Known limits:
+
+- A misspelled phrase does not match.
+- A paste without `<pasted_content>` lines reads as typed text. The hook can then match a phrase inside the paste.
+
 ## Tools this setup draws on
 
 | Tool | What it does | Installed |
