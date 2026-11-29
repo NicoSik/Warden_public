@@ -1,6 +1,6 @@
 # Spec: correction-capture
 
-Intent: `intent.md`. Date: 2026-11-29. Status: approved 2026-11-29 (rulings F1 and F2).
+Intent: `intent.md`. Date: 2026-11-29. Status: approved 2026-11-29 (rulings F1 and F2), reconciled 2026-11-29.
 
 ## Summary
 
@@ -52,7 +52,10 @@ one phrase of the phrase file.
   - **REQ-1.8** The candidate MUST hold an excerpt of at most 120 characters, cut from the text after
     REQ-1.5 and centred on the first match. The correction hook MUST collapse each run of whitespace in
     the excerpt to one space.
-  - **REQ-1.9** The correction hook MUST pass the excerpt through the existing secret scrub.
+  - **REQ-1.9** The correction hook MUST hide every secret in the first 20,000 characters of the prompt
+    before it masks, takes the scan window, matches and cuts the excerpt. Each hidden secret shows as
+    `<secret>` in the excerpt, and no part of it shows in clear text, also when it crosses character 500
+    or the excerpt edge. The secret shapes are those of the existing secret scrub, plus a JWT shape.
   - **REQ-1.10** The correction hook MUST NOT record a second candidate with the same candidate ID.
   - **REQ-1.11** The correction hook MUST record a separate candidate for the same text in a different
     session.
@@ -89,12 +92,14 @@ one phrase of the phrase file.
   - **REQ-3.5** The newest verdict for a candidate MUST win. A re-mark is allowed.
   - **REQ-3.6** When a re-mark changes `noise` to `real`, the mark command MUST print
     `excerpt was dropped when marked noise`.
+  - **REQ-3.7** The mark command MUST exit 2 with `mark: --correction takes one status` when a second
+    positional argument follows the status.
   *Proof: T20 to T25.*
   *Source: outcome paragraph 4, decision Q2.*
 
 **REQ-4** `warden-lesson review` MUST walk through the unmarked candidates, oldest first.
-  - **REQ-4.1** The review command MUST show the date, the repository, the phrase IDs and the excerpt of
-    each candidate. An excerpt that the 90-day drop removed shows as `(excerpt dropped after 90 days)`.
+  - **REQ-4.1** The review command MUST show the short ID, the date, the repository, the phrase IDs and
+    the excerpt of each candidate. The short ID comes first, so Nicolai can pass it to `mark --correction`. An excerpt that the 90-day drop removed shows as `(excerpt dropped after 90 days)`.
   - **REQ-4.2** The review command MUST accept `r` (real), `n` (noise), `s` (skip) and `q` (quit).
   - **REQ-4.3** The review command MUST write each verdict before it shows the next candidate, so `q` or
     an interrupt loses no verdict already given.
@@ -211,75 +216,29 @@ one phrase of the phrase file.
 
 ## Test list
 
-`tests/warden_corrections.sh` (temp inbox in `WARDEN_LESSON_ROOT`, fixed clock):
-- T1: "that's wrong, use the other file" records one candidate with `thats-wrong`.
-- T2: the phrase only inside `<pasted_content>` lines records nothing. The payload is a line taken from
-  a real transcript.
-- T3: the phrase only inside a fenced block records nothing.
-- T4: the phrase only on a `>` line records nothing.
-- T5: the phrase after character 500 records nothing.
-- T6: an unclosed paste opening hides the rest of the scan window.
-- T7: "Har du kjørt testene?" matches. "Har du tilgang til repoet?" does not.
-- T8: one message with two phrases gives one candidate with both IDs, in file order.
-- T9: the excerpt is at most 120 characters, centred on the match, with no paste text next to a paste.
-- T10: a secret inside the excerpt becomes `<secret>`.
-- T11: the same prompt twice in one session gives one candidate.
-- T12: the same prompt in two sessions gives two candidates.
-- T13: a phrase file with one bad pattern still matches the other phrases.
-- T14: the hook prints nothing on stdout and stderr, for a match, a miss and a bad payload.
-- T15: the hook exits 0 with a bad payload, a blocked inbox and an unwritable candidate file.
-- T16: `WARDEN_LESSON_OFF=1` writes nothing, not even `trial-start`.
-- T17: `hooks.json` registers `UserPromptSubmit` with `async: true` and no matcher. The existing event
-  count test in `tests/warden_hooks.sh` expects six events.
-- T18: the median of 20 runs on a 500-character prompt is under 100 ms.
-- T19: a held lock makes the hook give up within about 1 second and write nothing.
-- T20: `mark --correction <short ID> real` writes a verdict.
-- T21: a unique prefix works.
-- T22: an unknown ID exits 2 with the REQ-3.2 message.
-- T23: a prefix that matches two candidates exits 2 and lists both.
-- T24: a status other than `real` or `noise` exits 2.
-- T25: a re-mark from `noise` to `real` wins and prints the REQ-3.6 message.
-- T26: review shows the candidates oldest first, with the REQ-4.1 fields.
-- T27: `r`, `n` and `s` give one real verdict, one noise verdict and one unmarked candidate.
-- T28: `q` after one verdict keeps that verdict.
-- T29: `r` with a lesson text writes a manual lesson with `src: user` and the short ID.
-- T30: `r` with an empty answer writes no lesson.
-- T31: review without a terminal exits 2.
-- T32: a noise verdict removes the excerpt and keeps the phrases and the verdict.
-- T33: a real verdict keeps the excerpt.
-- T34: the 90-day drop does not act while a trial candidate is unmarked.
-- T35: the 90-day drop removes old unmarked excerpts once every trial candidate is marked.
-- T36: after both drops, the `trial-start` line and its `ts` are unchanged.
-- T37: a candidate appended while a rewrite holds the lock survives the rewrite.
-- T38: the hook never runs the 90-day drop.
-- T39: the first hook run on a missing candidate file writes `trial-start`, with no match.
-- T40: an existing candidate file gets no second `trial-start`.
-- T41: `status` before any hook run prints `trial not started`.
-- T42: `status` with 0 candidates on day 3 prints `trial day 3 of 14, 0 candidates, 0 unmarked`.
-- T43: `status` on day 20 with unmarked trial candidates prints the `trial ended` form with counts.
-- T44: `status` on day 20 with all trial candidates marked prints the real and noise totals.
-- T45: a candidate after day 14 does not change the `status` counts.
-- T46: the report rows count a two-phrase candidate in both rows, and the totals count it once.
-- T47: the after-window line counts a day-20 candidate.
-- T48: the report shows no excerpt.
-- T49: a lesson from review shows `from <short ID>`.
-- T50: the section appears with and without `ledger.jsonl`.
-- T51: a correction verdict leaves the ledger report and the skipped-entry count unchanged outside
-  the section. `status` `records:` and `list` ignore candidates.
-- T52: day 14 sends no trial line.
-- T53: day 15 with one unmarked trial candidate sends the REQ-8.1 line, with nothing else due.
-- T54: day 15 with every trial candidate marked sends no trial line.
-- T55: a day-16 unmarked candidate with every trial candidate marked sends no trial line.
-- T56: day 15 with 0 trial candidates sends the REQ-8.4 line.
-- T57: the next weekly run does not send the REQ-8.4 line again.
-- T58: `last-run` holds the trial counts, and the weekly report file holds the section.
-- T59: a candidate holds exactly the REQ-9.2 keys and no prompt, and `prompt_id` comes from the payload.
-- T60: a verdict line holds exactly the REQ-9.4 keys.
-- T61: every phrase file pattern compiles, every ID is unique, and no bare `har du` or `did you`
-  pattern exists.
-- T62: the phrase file matches each REQ-9.8 phrase.
-- T63: an unreadable candidate line is skipped, and `status` prints the warning once.
-- T64: the README names every REQ-10.1 item and the known limit.
+The tests shipped in six files under the plan's names. The T numbers of the approved draft map to them
+as follows.
+
+`tests/warden_corrections_hook.sh` (the hook, the phrase file, the report hooks):
+- H1 to H11 (T1 to T10, T13): matching, the paste, fence, quote and window guards, the excerpt and the
+  scrub. H10b covers a token that crosses each excerpt edge. A JWT case covers a long secret that starts
+  before character 500.
+- H12 (T14): empty stdout and stderr and exit 0 on every exit path: a miss, a match, a real write
+  failure, a blocked inbox, an exception inside the hook, `WARDEN_LESSON_OFF=1`, `not json` and `[]`.
+- H13 to H23 (T15, T16, T18, T38, T39, T49 to T51, T59, T61, T62).
+
+`tests/warden_corrections_store.sh` (the store module): S1 to S15 (T11, T12, T19, T32 to T37, T40 to
+T48, T52 to T57, T60, T63). S5 proves the lock: it fails when `apply_drops` runs without it.
+
+`tests/warden_corrections_cli.sh` (`review` and `mark --correction`): C1 to C13 (T20 to T31), plus the
+empty-ID refusal through the real CLI.
+
+`tests/warden_ledger.sh` (`status` and `weekly`): W1 to W9 (T41 to T45, T51 to T58), plus the
+found-nothing line after a failed notification.
+
+`tests/warden_hooks.sh`: the `UserPromptSubmit` entry and the six-event count (T17).
+
+`tests/readme_sections.sh`: T64.
 
 ## Non-goals
 
@@ -350,3 +309,17 @@ REQ-9.3 limit what it keeps.
   folder and sends a message with a paste and a plain correction. The check records whether the
   paste arrived with `<pasted_content>` lines, and a follow-up README edit states the result. Then a normal session with one real
   message makes `status` show `corrections: trial day 1 of 14`.
+
+## Reconciled 2026-11-29
+- REQ-1.9: the hook cut the scan window before the scrub, so a token that crossed character 500 left a
+  13-character fragment in clear text. Ruling: the code was wrong. The hook now hides secrets in the
+  first 20,000 characters first. A fixed margin fails for long secrets such as JWTs and PEM blocks. The
+  scrub gained a JWT shape.
+- REQ-8.5: the weekly job recorded the found-nothing line as sent when the notification failed. Ruling:
+  the code was wrong. The flag is now set only after a notification that succeeds.
+- REQ-3.2: `mark --correction ""` ran the ledger `mark`. Ruling: the code was wrong. An empty ID is now
+  refused.
+- REQ-4.1: `review` shows the short ID first, because nothing else showed the ID that `mark` needs.
+  Ruling: the spec was wrong.
+- REQ-3.7: new. A second positional argument is refused. Ruling: the spec was wrong.
+- Test list: the tests shipped in six files under the plan's names. Ruling: the spec was wrong.
