@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import json
 import os
+import sys
 import time
 
 WL = None  # Set by warden-lesson's _corrections() before any function here runs.
@@ -312,3 +313,80 @@ def weekly_lines(now, empty_sent):
             sent = True
     return lines, {"trial_day": tr["day"], "trial_candidates": n["c"],
                    "trial_unmarked": n["unmarked"], "trial_empty_sent": sent}
+
+
+def _warn_skipped(store):
+    if store["skipped"] > 0:
+        print("corrections: skipped %d unreadable lines" % store["skipped"], file=sys.stderr)
+
+
+def mark_cmd(args):
+    """warden-lesson mark --correction <id> real|noise. args.slug holds the status."""
+    store = read_store()
+    _warn_skipped(store)
+    text, status = args.correction, args.slug
+    if args.status is not None:
+        print("mark: --correction takes one status", file=sys.stderr)
+        return 2
+    found = resolve(text, store["candidates"])
+    if not found:
+        print("mark: no correction candidate matches %s" % text, file=sys.stderr)
+        return 2
+    if len(found) > 1:
+        print("mark: %s matches %d candidates" % (text, len(found)), file=sys.stderr)
+        for c in found:
+            print(short_id(c), file=sys.stderr)
+        return 2
+    if status not in ("real", "noise"):
+        print("mark: status must be real or noise", file=sys.stderr)
+        return 2
+    c = found[0]
+    previous = read_verdicts().get(_id(c), {}).get("status")
+    if not write_verdict(c, status, WL._now()):
+        print("mark: could not write the verdict", file=sys.stderr)
+        return 1
+    if previous == "noise" and status == "real":
+        print("excerpt was dropped when marked noise")
+    return 0
+
+
+def review_cmd(args):
+    """warden-lesson review: walk the unmarked candidates, oldest first."""
+    if not sys.stdin.isatty():
+        print("review: review needs a terminal", file=sys.stderr)
+        return 2
+    now = WL._ledger().now()
+    apply_drops(now)
+    store = read_store()
+    _warn_skipped(store)
+    verdicts = read_verdicts()
+    todo = sorted((c for c in store["candidates"] if _id(c) not in verdicts), key=lambda c: c.get("ts", ""))
+    marked = skipped = 0
+    try:
+        for c in todo:
+            day = _local_date(c.get("ts", ""))
+            print("%s  %s  %s  %s" % (day.isoformat() if day else "-", c.get("repo") or "-",
+                                      ",".join(c.get("phrases") or []),
+                                      c.get("excerpt") or "(excerpt dropped after 90 days)"))
+            while True:
+                answer = input("[r]eal [n]oise [s]kip [q]uit: ").strip().lower()
+                if answer in ("r", "n", "s", "q"):
+                    break
+            if answer == "q":
+                break
+            if answer == "s":
+                skipped += 1
+                continue
+            if not write_verdict(c, "real" if answer == "r" else "noise", WL._now()):
+                print("review: could not write the verdict", file=sys.stderr)
+                break
+            marked += 1
+            if answer == "r":
+                lesson = input("lesson (enter to skip): ").strip()
+                if lesson:
+                    WL.add_lesson(lesson, "user", short_id(c))
+    except (EOFError, KeyboardInterrupt):
+        print()
+    apply_drops(now)
+    print("%d marked, %d skipped, %d unmarked left" % (marked, skipped, len(todo) - marked))
+    return 0
