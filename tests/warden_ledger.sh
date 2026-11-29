@@ -626,5 +626,74 @@ vroot
 L="$(WL status | grep '^suite:')"
 [ "$L" = "suite: never run" ] && pass "T49 suite: never run" || fail "T49: '$L'"
 
+# ---- Task 5: the corrections status line and the Monday trial line ----
+cstart() { mkdir -p "$ROOT"; printf '{"t": "trial-start", "ts": "%s"}\n' "$1" > "$ROOT/corrections.jsonl"; }
+ccand() { printf '{"t": "correction", "src": "correction", "ts": "%s", "session_id": "%s", "prompt_id": "", "ph": "%s", "phrases": ["thats-wrong"], "excerpt": "%s", "repo": "", "branch": "", "commit": ""}\n' "$1" "$2" "$3" "${4:-an excerpt}" >> "$ROOT/corrections.jsonl"; }
+cverdict() { mkdir -p "$ROOT"; printf '{"kind": "correction", "session_id": "%s", "ph": "%s", "status": "%s", "ts": "2026-12-01T00:00:00Z"}\n' "$1" "$2" "$3" >> "$ROOT/ledger.jsonl"; }
+TWL() { TZ=UTC WL "$@"; }
+corr_line() { printf '%s\n' "$1" | grep '^corrections:'; }
+
+# W1. Status before and during the trial.
+fresh_root; clearlog
+L="$(corr_line "$(WARDEN_NOW=2026-11-30T09:15:00 TWL status)")"
+[ "$L" = "corrections: trial not started" ] && pass "W1 status: trial not started" || fail "W1a: '$L'"
+cstart 2026-11-30T08:00:00Z
+L="$(corr_line "$(WARDEN_NOW=2026-12-02T09:15:00 TWL status)")"
+[ "$L" = "corrections: trial day 3 of 14, 0 candidates, 0 unmarked" ] && pass "W1 status: trial day 3" || fail "W1b: '$L'"
+[ "$(WARDEN_NOW=2026-12-02T09:15:00 TWL status | sed -n 5p)" = "weekly: never run" ] && pass "W1 weekly line stays line 5" || fail "W1c"
+
+# W2. Status on day 20.
+ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa
+ccand 2026-12-02T10:00:00Z sess0002abcd bbbbbbbbbbbb
+cverdict sess0001abcd aaaaaaaaaaaa real
+L="$(corr_line "$(WARDEN_NOW=2026-12-19T09:15:00 TWL status)")"
+[ "$L" = "corrections: trial ended (day 20), 2 candidates, 1 unmarked" ] && pass "W2 status: unmarked form" || fail "W2a: '$L'"
+cverdict sess0002abcd bbbbbbbbbbbb noise
+L="$(corr_line "$(WARDEN_NOW=2026-12-19T09:15:00 TWL status)")"
+[ "$L" = "corrections: trial ended (day 20), days 1-14: 1 real, 1 noise" ] && pass "W2 status: totals form" || fail "W2b: '$L'"
+
+# W3. Day 14, unmarked candidate: no notification.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z; ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa
+WARDEN_NOW=2026-12-13T09:15:00 TWL weekly >/dev/null
+[ "$(oslines)" = 0 ] && pass "W3 day 14 sends nothing" || fail "W3: $(cat "$WARDEN_STUB_LOG")"
+
+# W4. Day 15, unmarked trial candidate: one notification with the REQ-8.1 line.
+clearlog
+WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null
+if [ "$(oslines)" = 1 ] && grep -q 'Correction trial: 14 days, 1 candidates, 1 unmarked. Run warden-lesson review.' "$WARDEN_STUB_LOG"; then pass "W4 day 15 notifies with the review line"; else fail "W4: $(cat "$WARDEN_STUB_LOG")"; fi
+
+# W5. Every trial candidate marked, one unmarked day-16 candidate: no notification.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z; ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa; ccand 2026-12-15T10:00:00Z sess0003abcd cccccccccccc
+cverdict sess0001abcd aaaaaaaaaaaa real
+WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null
+[ "$(oslines)" = 0 ] && pass "W5 a later unmarked candidate sends nothing" || fail "W5: $(cat "$WARDEN_STUB_LOG")"
+
+# W6. Zero candidates: the REQ-8.4 line once.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z
+WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null
+if [ "$(oslines)" = 1 ] && grep -q 'Correction trial: 14 days, 0 candidates. Check the phrase list.' "$WARDEN_STUB_LOG"; then pass "W6 zero candidates notifies once"; else fail "W6a: $(cat "$WARDEN_STUB_LOG")"; fi
+clearlog
+WARDEN_NOW=2026-12-21T09:15:00 TWL weekly >/dev/null
+[ "$(oslines)" = 0 ] && ! grep -q 'Check the phrase list' "$WARDEN_STUB_LOG" && pass "W6 the second run stays quiet" || fail "W6b: $(cat "$WARDEN_STUB_LOG")"
+
+# W7. last-run holds the trial keys; the report file has the Corrections: section.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z; ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa
+WARDEN_NOW=2026-12-14T09:15:00 TWL weekly >/dev/null
+if lastrun_has x 'assert d["trial_day"]==15 and d["trial_candidates"]==1 and d["trial_unmarked"]==1 and d["trial_empty_sent"] is False and "error" not in d'; then pass "W7 last-run holds the trial keys"; else fail "W7a: $(cat "$ROOT/weekly/last-run")"; fi
+grep -q '^Corrections:' "$ROOT/weekly/report-2026-12-14.txt" && pass "W7 the weekly report file has Corrections:" || fail "W7b: report lacks Corrections: (pending on Task 3)"
+
+# W8. A correction verdict line does not change the report outside Corrections:.
+sroot; sfail s1 2026-11-11T10:00:00Z make "boom"
+BASE="$(TWL report | sed '/^Corrections:/,$d')"
+cverdict sess0001abcd aaaaaaaaaaaa real
+WITH="$(TWL report | sed '/^Corrections:/,$d')"
+if [ "$BASE" = "$WITH" ] && ! printf '%s' "$WITH" | grep -q skipped; then pass "W8 a verdict line leaves the report unchanged"; else fail "W8: '$BASE' vs '$WITH'"; fi
+
+# W9. weekly runs apply_drops.
+fresh_root; clearlog; cstart 2026-11-30T08:00:00Z; ccand 2026-12-01T10:00:00Z sess0001abcd aaaaaaaaaaaa "secret words"
+cverdict sess0001abcd aaaaaaaaaaaa noise
+WARDEN_NOW=2026-12-02T09:15:00 TWL weekly >/dev/null
+if ! grep -q 'secret words' "$ROOT/corrections.jsonl" && grep -q '"excerpt":""' "$ROOT/corrections.jsonl"; then pass "W9 weekly empties a noise excerpt"; else fail "W9: $(cat "$ROOT/corrections.jsonl")"; fi
+
 harness_teardown
 exit $((FAILURES > 0))
