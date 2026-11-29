@@ -63,6 +63,16 @@ fresh; hook "$(payload "that's wrong, token=abc123def")"
 ex="$(cands | jq -r .excerpt)"
 case "$ex" in *'<secret>'*) ! grep -q abc123def <<<"$ex" && pass "H10: excerpt scrubbed" || fail "H10: $ex" ;; *) fail "H10: $ex" ;; esac
 
+# H10b: a token straddling either edge of the excerpt
+TOK="ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"
+B30="$(printf 'b%.0s' $(seq 1 30))"
+fresh; hook "$(payload "$TOK $B30 x that's wrong and more words after it so the window goes on $B30 and on and on and on")"
+ex="$(cands | jq -r .excerpt)"
+case "$ex" in *EFGHIJKLM*|*XYZ0123*) fail "H10b: leading edge leaks: $ex" ;; *) pass "H10b: token at the start edge" ;; esac
+fresh; hook "$(payload "start of text $B30 that's wrong then $(printf 'c%.0s' $(seq 1 25)) $TOK tail")"
+ex="$(cands | jq -r .excerpt)"
+case "$ex" in *ghp_ABC*|*XYZ0123*|*ABCDEFGH*) fail "H10b: trailing edge leaks: $ex" ;; *) pass "H10b: token at the end edge" ;; esac
+
 # H11
 CP="$(mktemp -d "$HARNESS_TMP/plugin.XXXXXX")"; cp -R "$REPO_DIR/plugins/warden/." "$CP/"
 printf 'bad\t(unclosed\n' >> "$CP/lessons/correction-phrases.txt"
@@ -77,7 +87,9 @@ silent() {
 MATCH="$(payload "that's wrong")"
 fresh; hook "$(payload "all fine")"; silent "a: miss"
 fresh; hook "$MATCH"; silent "b: match"
-fresh; mkdir -p "$ROOT"; chmod 500 "$ROOT"; hook "$MATCH"; silent "c: failed write"; chmod 700 "$ROOT"
+fresh; hook "$(payload "all fine")"; chmod 400 "$ROOT/corrections.jsonl"; b="$(cat "$ROOT/corrections.jsonl")"; hook "$MATCH"; silent "c: failed write"
+chmod 600 "$ROOT/corrections.jsonl"; [ "$(cat "$ROOT/corrections.jsonl")" = "$b" ] && pass "H12c: file unchanged" || fail "H12c: file changed"
+fresh; mkdir -p "$ROOT"; chmod 500 "$ROOT"; hook "$MATCH"; silent "c2: blocked inbox"; chmod 700 "$ROOT"
 XP="$(mktemp -d "$HARNESS_TMP/plugin.XXXXXX")"; cp -R "$REPO_DIR/plugins/warden/." "$XP/"
 rm "$XP/lessons/correction-phrases.txt"; mkdir "$XP/lessons/correction-phrases.txt"
 fresh; hook "$MATCH" "$XP/scripts/warden-lesson"; silent "d: exception inside the hook"
@@ -90,7 +102,8 @@ fresh; hook "[]"; silent "g: array payload"
 fresh; hook "not json"; r1=$RC
 GR="$(mktemp -d "$HARNESS_TMP/git.XXXXXX")"; git init -q "$GR"; ROOT="$GR/inbox"; export WARDEN_LESSON_ROOT="$ROOT"; hook "$MATCH"; r2=$RC
 fresh; mkdir -p "$ROOT"; chmod 500 "$ROOT"; hook "$MATCH"; r3=$RC; chmod 700 "$ROOT"
-[ "$r1$r2$r3" = 000 ] && [ ! -e "$GR/inbox/corrections.jsonl" ] && pass "H13: exit 0 for a bad payload, an inbox in git and a read-only inbox" || fail "H13: $r1 $r2 $r3"
+fresh; hook "$(payload "all fine")"; chmod 400 "$ROOT/corrections.jsonl"; hook "$MATCH"; r4=$RC; chmod 600 "$ROOT/corrections.jsonl"
+[ "$r1$r2$r3$r4" = 0000 ] && [ ! -e "$GR/inbox/corrections.jsonl" ] && pass "H13: exit 0 for a bad payload, an inbox in git, a blocked inbox and a failed write" || fail "H13: $r1 $r2 $r3 $r4"
 
 # H15
 fresh; P500="$(payload "$(printf 'y%.0s' $(seq 1 500))")"

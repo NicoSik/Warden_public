@@ -587,8 +587,12 @@ def _correction(args):
             cm.hook_write(None, _now())
             return 0
         first = min(h[1] for h in hits)
-        start = max(0, min(first - CORRECTION_EXCERPT // 2, len(masked) - CORRECTION_EXCERPT))
-        excerpt = scrub(" ".join(masked[start:start + CORRECTION_EXCERPT].split()))[:CAPS["excerpt"]]
+        # Blank each secret with same-length NULs before the cut, so a token at the edge never leaks a fragment.
+        hidden = masked
+        for pat in SECRET_PATTERNS + [LONG_RUN]:
+            hidden = pat.sub(lambda m: "\x00" * len(m.group()), hidden)
+        start = max(0, min(first - CORRECTION_EXCERPT // 2, len(hidden) - CORRECTION_EXCERPT))
+        excerpt = re.sub(r"\x00+", "<secret>", " ".join(hidden[start:start + CORRECTION_EXCERPT].split()))[:CAPS["excerpt"]]
         top, branch, commit = _git_info(p.get("cwd") or "")
         cm.hook_write({
             "t": "correction", "src": "correction", "ts": _now(), "session_id": sid, "prompt_id": pid,
