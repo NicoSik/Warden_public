@@ -268,7 +268,7 @@ Tests in `tests/warden_corrections_hook.sh` run the script as `python3 -I plugin
 - H9 (T9): for a typed line, then a paste with `secretword`, then "that's wrong", the excerpt is at most 120 characters and does not contain `secretword`.
 - H10 (T10): "that's wrong, token=abc123def" gives an excerpt with `<secret>` and without `abc123def`.
 - H11 (T13): a phrase file copy with one bad pattern still matches "that's wrong". The test copies the plugin folder to a temp dir to swap the file.
-- H12 (T14): stdout and stderr are empty for a match, a miss, `not json` and `[]`.
+- H12 (T14): stdout and stderr are both empty, and the exit code is 0, on every exit path of the hook: (a) a miss, (b) a match, (c) a failed write (read-only inbox), (d) an exception inside the hook (a payload with `"session_id": 5` and a matching prompt), (e) `WARDEN_LESSON_OFF=1` with a matching prompt, (f) `not json`, (g) `[]`. Each case runs as its own subprocess and captures stdout and stderr to separate files. Async hook output can reach the next turn, so this check covers every path, not a sample.
 - H13 (T15): exit 0 for a bad payload, an inbox inside a git repo and a read-only inbox.
 - H14 (T16): `WARDEN_LESSON_OFF=1` leaves the inbox empty.
 - H15 (T18): the median of 20 runs on a 500-character prompt is under 100 ms.
