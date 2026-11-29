@@ -154,6 +154,7 @@ Known limits:
 
 - A misspelled phrase does not match.
 - A paste without `<pasted_content>` lines reads as typed text. The hook can then match a phrase inside the paste.
+  A live check on 2026-11-29 (Claude Code CLI on macOS) showed that pastes arrive between `<pasted_content>` lines. The hook recorded nothing for a pasted correction.
 
 ## Tools this setup draws on
 
