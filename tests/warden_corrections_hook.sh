@@ -73,6 +73,21 @@ fresh; hook "$(payload "start of text $B30 that's wrong then $(printf 'c%.0s' $(
 ex="$(cands | jq -r .excerpt)"
 case "$ex" in *ghp_ABC*|*XYZ0123*|*ABCDEFGH*) fail "H10b: trailing edge leaks: $ex" ;; *) pass "H10b: token at the end edge" ;; esac
 
+# H10c: a JWT that starts before character 500 and runs past it
+JWT="eyJhbGciOiJIUzI1NiJ9.$(printf 'A1b2%.0s' $(seq 1 35)).$(printf 'Z9y8%.0s' $(seq 1 35))"
+fresh; hook "$(payload "$(printf 'w%.0s ' $(seq 1 215)) that's wrong $JWT tail")"
+ex="$(cands | jq -r .excerpt)"
+python3 -I - "$JWT" "$ex" <<'PY' && pass "H10c: JWT crossing the window edge is fully hidden" || fail "H10c: $ex"
+import sys
+jwt, ex = sys.argv[1], sys.argv[2]
+assert "<secret>" in ex, ex
+assert "eyJ" not in ex, ex
+assert not any(jwt[i:i+4] in ex for i in range(len(jwt) - 3)), ex
+PY
+fresh; hook "$(payload "$(printf 'w%.0s ' $(seq 1 240)) that's wrong ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 tail")"
+ex="$(cands | jq -r .excerpt)"
+case "$ex" in *ghp_*|*ABCDEF*) fail "H10c: token crossing 500 leaks: $ex" ;; *) pass "H10c: token crossing character 500 hidden" ;; esac
+
 # H11
 CP="$(mktemp -d "$HARNESS_TMP/plugin.XXXXXX")"; cp -R "$REPO_DIR/plugins/warden/." "$CP/"
 printf 'bad\t(unclosed\n' >> "$CP/lessons/correction-phrases.txt"

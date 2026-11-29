@@ -143,5 +143,10 @@ tl "C13 review shows the dropped-excerpt text for an empty excerpt" 'seed(mk("20
 assert "(excerpt dropped after 90 days)" in __import__("os").environ["OUT"], __import__("os").environ["OUT"]
 '
 
+# C14 (REQ-3.2): an empty ID is refused by the real CLI.
+fresh; py 'seed(mk("2026-11-01T09:00:00Z"))' >/dev/null
+err="$(python3 -I "$SDIR/warden-lesson" mark --correction "" real 2>&1 >/dev/null)"; rc=$?
+[ "$rc" = 2 ] && [ "$err" = "mark: no correction candidate matches " ] && pass "C14 mark --correction \"\" is refused with REQ-3.2" || fail "C14: rc=$rc err=$err"
+
 harness_teardown
 exit $((FAILURES > 0))

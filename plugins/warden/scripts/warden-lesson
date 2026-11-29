@@ -34,6 +34,7 @@ SECRET_PATTERNS = [
     re.compile(r"Authorization:\s*\S+(?:\s+\S+)?"),
     re.compile(r"Bearer\s+\S+"),
     re.compile(r"(?:password|token|secret|api_key)=\S+", re.I),
+    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"),
 ]
 LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
 
@@ -519,6 +520,7 @@ def _hook(args):
 
 
 CORRECTION_WINDOW = 500
+CORRECTION_SCAN = 20000
 CORRECTION_EXCERPT = 120
 _PASTE_OPEN = re.compile(r'\s*<pasted_content id="[^"]*">')
 _PASTE_CLOSE = re.compile(r'\s*</pasted_content id="[^"]*">')
@@ -577,7 +579,12 @@ def _correction(args):
             return 0
         sid = p.get("session_id") if isinstance(p.get("session_id"), str) else ""
         pid = p.get("prompt_id") if isinstance(p.get("prompt_id"), str) else ""
-        masked = _mask(prompt[:CORRECTION_WINDOW])
+        # Scrub first: blank every secret in the first 20000 characters with same-length NULs, so a token that
+        # crosses the window edge never leaks its head. Then mask pasted blocks and take the window.
+        hidden = prompt[:CORRECTION_SCAN]
+        for pat in SECRET_PATTERNS + [LONG_RUN]:
+            hidden = pat.sub(lambda m: "\x00" * len(m.group()), hidden)
+        masked = _mask(hidden)[:CORRECTION_WINDOW]
         hits = []
         for name, pat in _load_phrases():
             m = pat.search(masked)
@@ -587,12 +594,8 @@ def _correction(args):
             cm.hook_write(None, _now())
             return 0
         first = min(h[1] for h in hits)
-        # Blank each secret with same-length NULs before the cut, so a token at the edge never leaks a fragment.
-        hidden = masked
-        for pat in SECRET_PATTERNS + [LONG_RUN]:
-            hidden = pat.sub(lambda m: "\x00" * len(m.group()), hidden)
-        start = max(0, min(first - CORRECTION_EXCERPT // 2, len(hidden) - CORRECTION_EXCERPT))
-        excerpt = re.sub(r"\x00+", "<secret>", " ".join(hidden[start:start + CORRECTION_EXCERPT].split()))[:CAPS["excerpt"]]
+        start = max(0, min(first - CORRECTION_EXCERPT // 2, len(masked) - CORRECTION_EXCERPT))
+        excerpt = re.sub(r"\x00+", "<secret>", " ".join(masked[start:start + CORRECTION_EXCERPT].split()))[:CAPS["excerpt"]]
         top, branch, commit = _git_info(p.get("cwd") or "")
         cm.hook_write({
             "t": "correction", "src": "correction", "ts": _now(), "session_id": sid, "prompt_id": pid,
@@ -1243,7 +1246,10 @@ def _corrections():
 
 
 def _mark(args):
-    return (_corrections() if args.correction else _ledger()).mark_cmd(args)
+    if args.correction == "":
+        print("mark: no correction candidate matches ", file=sys.stderr)
+        return 2
+    return (_corrections() if args.correction is not None else _ledger()).mark_cmd(args)
 
 
 def _suite(args):
