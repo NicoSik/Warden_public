@@ -1,6 +1,6 @@
 # Spec: correction-capture
 
-Intent: `intent.md`. Date: 2026-11-29. Status: draft.
+Intent: `intent.md`. Date: 2026-11-29. Status: approved 2026-11-29 (rulings F1 and F2).
 
 ## Summary
 
@@ -179,8 +179,9 @@ one phrase of the phrase file.
 
 **REQ-9** The candidate file, the ledger and the phrase file MUST hold these line forms.
   - **REQ-9.1** A `trial-start` line MUST hold `t` and `ts`, and nothing else.
-  - **REQ-9.2** A candidate MUST hold `t`, `src` (`correction`), `ts`, `session_id`, `ph`, `phrases`,
-    `excerpt`, `repo`, `branch` and `commit`.
+  - **REQ-9.2** A candidate MUST hold `t`, `src` (`correction`), `ts`, `session_id`, `prompt_id`, `ph`,
+    `phrases`, `excerpt`, `repo`, `branch` and `commit`. `prompt_id` is empty when the payload has none.
+    The candidate ID stays the session ID plus the prompt hash (ruling F1).
   - **REQ-9.3** A candidate MUST NOT hold the prompt or the transcript path.
   - **REQ-9.4** A verdict line in `ledger.jsonl` MUST hold `kind` (`correction`), `session_id`, `ph`,
     `status` and `ts`.
@@ -203,7 +204,8 @@ one phrase of the phrase file.
 **REQ-10** `README.md` MUST describe the correction capture.
   - **REQ-10.1** The README MUST name the hook, the candidate file, `review`, `mark --correction`, the
     trial, the 90-day drop and `WARDEN_LESSON_OFF`.
-  - **REQ-10.2** The README MUST state the known limit: a misspelled phrase does not match.
+  - **REQ-10.2** The README MUST state two known limits: a misspelled phrase does not match, and a
+    paste without `<pasted_content>` lines reads as typed text (ruling F2).
   *Proof: T64 greps the README for each name.*
   *Source: out-of-scope item 2, design section 4.*
 
@@ -271,7 +273,7 @@ one phrase of the phrase file.
 - T56: day 15 with 0 trial candidates sends the REQ-8.4 line.
 - T57: the next weekly run does not send the REQ-8.4 line again.
 - T58: `last-run` holds the trial counts, and the weekly report file holds the section.
-- T59: a candidate holds exactly the REQ-9.2 keys and no prompt.
+- T59: a candidate holds exactly the REQ-9.2 keys and no prompt, and `prompt_id` comes from the payload.
 - T60: a verdict line holds exactly the REQ-9.4 keys.
 - T61: every phrase file pattern compiles, every ID is unique, and no bare `har du` or `did you`
   pattern exists.
@@ -316,7 +318,7 @@ REQ-9.3 limit what it keeps.
   - (b) Store `prompt_id` as a fourth pointer field, and keep the candidate ID as it is. The field is an
     identifier, not prompt text, and it locates the message in the transcript exactly.
 
-  Recommendation: (b). Owner: Nicolai.
+  Recommendation: (b). Owner: Nicolai. **Ruling 2026-11-29: (b).** REQ-9.2 adds `prompt_id`.
 - **F2: unmarked pastes.** The hooks reference says Claude Code wraps a paste in `<pasted_content>`
   lines "in sessions where Claude Code marks pasted text". In other sessions a paste arrives as bare
   text. The hook cannot tell it apart from typed text, so only the scan window and the fence and quote
@@ -325,7 +327,9 @@ REQ-9.3 limit what it keeps.
   - (b) Also skip a message longer than a set size, for example 2,000 characters. This loses real
     corrections in long messages.
 
-  Recommendation: (a). Owner: Nicolai.
+  Recommendation: (a). Owner: Nicolai. **Ruling 2026-11-29: (a).** REQ-10.2 states the limit. The
+  hand-over check records whether a paste in Nicolai's normal setup arrives with the markers, and a
+  follow-up README edit states that result.
 
 ## Open questions carried from intent
 
@@ -343,5 +347,6 @@ REQ-9.3 limit what it keeps.
 - The candidate file is the only inbox file that the lesson script rewrites. The lock file and the
   rename keep the appends of the hook safe.
 - Hand-over after the merge: Nicolai starts one session with `WARDEN_LESSON_ROOT` set to a temporary
-  folder and sends a message with a paste and a plain correction. Then a normal session with one real
+  folder and sends a message with a paste and a plain correction. The check records whether the
+  paste arrived with `<pasted_content>` lines, and a follow-up README edit states the result. Then a normal session with one real
   message makes `status` show `corrections: trial day 1 of 14`.
