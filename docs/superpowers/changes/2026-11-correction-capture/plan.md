@@ -163,14 +163,14 @@ Test command: `bash tests/warden_corrections_store.sh`
 **Model:** standard tier (`sonnet`). Documentation with a grep check.
 
 **Brief:** Add a "Correction capture" part to the lessons section of `README.md`. It names:
-- the `UserPromptSubmit` hook and that it injects nothing;
-- `~/.claude/lessons/corrections.jsonl`;
-- `warden-lesson review` with `r`, `n`, `s`, `q` and the lesson prompt;
-- `warden-lesson mark --correction <id> real|noise`;
-- the two-week trial, the Monday trial line and the `corrections:` status line;
-- the noise drop and the 90-day drop;
-- `WARDEN_LESSON_OFF=1`;
-- the phrase file `plugins/warden/lessons/correction-phrases.txt`;
+- the `UserPromptSubmit` hook and that it injects nothing.
+- `~/.claude/lessons/corrections.jsonl`.
+- `warden-lesson review` with `r`, `n`, `s`, `q` and the lesson prompt.
+- `warden-lesson mark --correction <id> real|noise`.
+- the two-week trial, the Monday trial line and the `corrections:` status line.
+- the noise drop and the 90-day drop.
+- `WARDEN_LESSON_OFF=1`.
+- the phrase file `plugins/warden/lessons/correction-phrases.txt`.
 - two known limits: a misspelled phrase does not match, and a paste without `<pasted_content>` lines reads as typed text.
 
 Write in the controlled style of the existing README: one idea per sentence, active voice, no semicolons. Add T64 to `tests/readme_sections.sh`. It greps for `UserPromptSubmit`, `corrections.jsonl`, `warden-lesson review`, `mark --correction`, `90 days`, `WARDEN_LESSON_OFF`, `correction-phrases.txt`, `misspelled` and `pasted_content`.
@@ -290,7 +290,7 @@ Test command: `bash tests/warden_corrections_hook.sh && bash tests/warden_hooks.
 - [ ] Run them and see them fail on the missing mode.
 - [ ] Write the phrase file and the masking, matching and excerpt code. Run H1 to H11 and H16 to H19.
 - [ ] Wire `correction`, `review` and `mark --correction` into the parser. Run H12 to H15.
-- [ ] Add `add_lesson`, the `from` display and the report hook. Run H20 to H23.
+- [ ] Add `add_lesson`, the `from` show and the report hook. Run H20 to H23.
 - [ ] Register the hook in `hooks.json`. Run the whole test command and see it pass.
 
 ## Task 4: The review and mark commands
@@ -420,7 +420,7 @@ After the last wave: the final review on `opus` (spec compliance, correctness, q
 | REQ-4 | 4 (`add_lesson` in 3) |
 | REQ-5 | 1 (run in 4 and 5) |
 | REQ-6 | 1 (start in 3, `status` in 5) |
-| REQ-7 | 1 (report hook, `from`, list in 3; REQ-7.8 proof in 5) |
+| REQ-7 | 1 (report hook, `from`, list in 3. REQ-7.8 proof in 5) |
 | REQ-8 | 1 (lines), 5 (weekly) |
 | REQ-9 | 1 (file forms), 3 (candidate keys, phrase file) |
 | REQ-10 | 2 |
